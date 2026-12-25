@@ -2,6 +2,7 @@ import { withTransaction, type Db } from "../db/client.js";
 import { buildSafeFtsQuery, syncBookFts } from "../db/fts.js";
 import {
   createId,
+  inferBookCategory,
   mergeUnique,
   normalizeAuthor,
   normalizeIsbn,
@@ -13,9 +14,12 @@ import type { MetadataLookupClient } from "./metadata.js";
 import {
   resolveBook,
   type BookCandidate,
+  type BookCategory,
   type BookRow,
   type BookStatus,
 } from "./resolver.js";
+
+export type TasteRuleScope = "all" | "fiction" | "nonfiction";
 
 export interface BookDto {
   book_id: string;
@@ -24,6 +28,7 @@ export interface BookDto {
   isbn: string | null;
   published_year: number | null;
   page_count: number | null;
+  category: BookCategory | null;
   genres: string[];
   status: BookStatus;
   pass_reason: string | null;
@@ -83,6 +88,7 @@ export interface SessionDto {
 export interface TasteRuleRow {
   id: string;
   category: "like" | "dislike" | "constraint";
+  scope: TasteRuleScope;
   rule: string;
   active: number;
   created_at: string;
@@ -91,6 +97,7 @@ export interface TasteRuleRow {
 export interface TasteRuleDto {
   rule_id: string;
   category: "like" | "dislike" | "constraint";
+  scope: TasteRuleScope;
   rule: string;
   created_at: string;
 }
@@ -102,6 +109,7 @@ export interface LogBookInput {
   isbn?: string;
   published_year?: number;
   page_count?: number;
+  category?: BookCategory;
   genres?: string[];
   status?: BookStatus;
   started_at?: string;
@@ -172,6 +180,7 @@ export type AddThoughtResult =
 
 export interface SearchLibraryInput {
   query?: string;
+  category?: BookCategory;
   status?: BookStatus;
   min_rating?: number;
   max_rating?: number;
@@ -186,6 +195,7 @@ export interface BookSummaryDto {
   book_id: string;
   title: string;
   author: string;
+  category: BookCategory | null;
   status: BookStatus;
   published_year: number | null;
   page_count: number | null;
@@ -221,6 +231,7 @@ export type GetBookResult =
 export interface ManageTasteRulesInput {
   action: "list" | "add" | "remove";
   category?: "like" | "dislike" | "constraint";
+  scope?: TasteRuleScope;
   rule?: string;
   rule_id?: string;
 }
@@ -233,6 +244,7 @@ export function toBookDto(row: BookRow): BookDto {
     isbn: row.isbn,
     published_year: row.published_year,
     page_count: row.page_count,
+    category: row.category ?? null,
     genres: parseJsonStringArray(row.genres),
     status: row.status,
     pass_reason: row.pass_reason,
@@ -377,6 +389,8 @@ export async function logBook(
       const nextGenres = input.genres
         ? mergeUnique(parseJsonStringArray(existing.genres), input.genres)
         : parseJsonStringArray(existing.genres);
+      const nextCategory =
+        input.category ?? existing.category ?? inferBookCategory(nextGenres);
       const nextPassReason =
         input.pass_reason !== undefined
           ? input.pass_reason.trim() || null
@@ -385,7 +399,7 @@ export async function logBook(
       db.prepare(
         `UPDATE books
          SET title = ?, author = ?, norm_title = ?, norm_author = ?,
-             isbn = ?, published_year = ?, page_count = ?, genres = ?,
+             isbn = ?, published_year = ?, page_count = ?, category = ?, genres = ?,
              status = ?, pass_reason = ?, updated_at = datetime('now')
          WHERE id = ?`
       ).run(
@@ -396,6 +410,7 @@ export async function logBook(
         nextIsbn,
         nextYear,
         nextPages,
+        nextCategory,
         JSON.stringify(nextGenres),
         effectiveStatus,
         nextPassReason,
@@ -419,13 +434,14 @@ export async function logBook(
       const genres = normalizeStringList(
         input.genres && input.genres.length > 0 ? input.genres : enriched.genres ?? []
       );
+      const category = input.category ?? inferBookCategory(genres);
 
       bookId = createId("bk");
       db.prepare(
         `INSERT INTO books (
           id, title, author, norm_title, norm_author, isbn,
-          published_year, page_count, genres, status, pass_reason, metadata_source
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          published_year, page_count, category, genres, status, pass_reason, metadata_source
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).run(
         bookId,
         title,
@@ -435,6 +451,7 @@ export async function logBook(
         finalIsbn,
         input.published_year ?? enriched.published_year ?? null,
         input.page_count ?? enriched.page_count ?? null,
+        category,
         JSON.stringify(genres),
         effectiveStatus,
         input.pass_reason?.trim() || null,
@@ -809,6 +826,7 @@ export function searchLibrary(
 
   for (const book of books) {
     if (candidateBookIds && !rankIndex.has(book.id)) continue;
+    if (input.category && book.category !== input.category) continue;
     if (input.status && book.status !== input.status) continue;
     if (authorFilter && !book.norm_author.includes(authorFilter)) continue;
 
@@ -835,6 +853,7 @@ export function searchLibrary(
       book_id: book.id,
       title: book.title,
       author: book.author,
+      category: book.category ?? null,
       status: book.status,
       published_year: book.published_year,
       page_count: book.page_count,
@@ -881,20 +900,19 @@ export function manageTasteRules(
       };
     }
     const category = input.category ?? "constraint";
+    const scope: TasteRuleScope = input.scope ?? "all";
 
     const existing = db
       .prepare(
-        "SELECT id FROM taste_rules WHERE active = 1 AND lower(trim(rule)) = lower(trim(?)) AND category = ?"
+        "SELECT id FROM taste_rules WHERE active = 1 AND lower(trim(rule)) = lower(trim(?)) AND category = ? AND scope = ?"
       )
-      .get(ruleText, category) as { id: string } | undefined;
+      .get(ruleText, category, scope) as { id: string } | undefined;
 
     if (!existing) {
       const id = createId("tr");
-      db.prepare("INSERT INTO taste_rules (id, category, rule, active) VALUES (?, ?, ?, 1)").run(
-        id,
-        category,
-        ruleText
-      );
+      db.prepare(
+        "INSERT INTO taste_rules (id, category, scope, rule, active) VALUES (?, ?, ?, ?, 1)"
+      ).run(id, category, scope, ruleText);
     }
 
     return { status: "ok", rules: listActiveTasteRules(db) };
@@ -930,16 +948,26 @@ export function manageTasteRules(
     return { status: "ok", rules: listActiveTasteRules(db) };
   }
 
-  return { status: "ok", rules: listActiveTasteRules(db) };
+  return { status: "ok", rules: listActiveTasteRules(db, input.scope) };
 }
 
-export function listActiveTasteRules(db: Db): TasteRuleDto[] {
-  const rows = db
-    .prepare("SELECT * FROM taste_rules WHERE active = 1 ORDER BY created_at DESC, id DESC")
-    .all() as unknown as TasteRuleRow[];
+export function listActiveTasteRules(db: Db, scopeFilter?: TasteRuleScope): TasteRuleDto[] {
+  const rows = (
+    scopeFilter && scopeFilter !== "all"
+      ? db
+          .prepare(
+            "SELECT * FROM taste_rules WHERE active = 1 AND scope IN ('all', ?) ORDER BY created_at DESC, id DESC"
+          )
+          .all(scopeFilter)
+      : db
+          .prepare("SELECT * FROM taste_rules WHERE active = 1 ORDER BY created_at DESC, id DESC")
+          .all()
+  ) as unknown as TasteRuleRow[];
+
   return rows.map((r) => ({
     rule_id: r.id,
     category: r.category,
+    scope: r.scope ?? "all",
     rule: r.rule,
     created_at: r.created_at,
   }));

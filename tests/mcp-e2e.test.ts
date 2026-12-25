@@ -115,12 +115,22 @@ describe("MCP Streamable HTTP end-to-end", () => {
       });
       expect(thought.status).toBe("ok");
 
-      // 4. search_library finds via FTS5 inside notes, returns compact summary without long notes
-      const search = await callTool(4, "search_library", { query: "classical halls" });
+      // 4. search_library finds via FTS5 inside notes, supports category filter, and omits long notes
+      const search = await callTool(4, "search_library", {
+        query: "classical halls",
+        category: "fiction",
+      });
       expect(search.total_matches).toBe(1);
       const summary = (search.books as Array<Record<string, unknown>>)[0];
       expect(summary.title).toBe("Piranesi");
+      expect(summary.category).toBe("fiction");
       expect("notes" in summary).toBe(false);
+
+      const nfSearch = await callTool(41, "search_library", {
+        query: "classical halls",
+        category: "nonfiction",
+      });
+      expect(nfSearch.total_matches).toBe(0);
 
       // 5. get_book returns full notes and reading sessions
       const full = await callTool(5, "get_book", { title: "Piranesi" });

@@ -7,9 +7,15 @@ import {
   type TasteRuleDto,
   type ThoughtRow,
 } from "./library.js";
-import { resolveBook, type BookRow, type BookStatus } from "./resolver.js";
+import {
+  resolveBook,
+  type BookCategory,
+  type BookRow,
+  type BookStatus,
+} from "./resolver.js";
 
 export interface RecommendationContextInput {
+  category?: BookCategory;
   mood?: string;
   genre?: string;
   max_pages?: number;
@@ -21,6 +27,7 @@ export interface RecommendationContextInput {
 interface AnchorEntry {
   title: string;
   author: string;
+  category: BookCategory | null;
   rating: number | null;
   page_count: number | null;
   genres: string[];
@@ -32,6 +39,7 @@ interface AnchorEntry {
 interface AntiAnchorEntry {
   title: string;
   author: string;
+  category: BookCategory | null;
   status: BookStatus;
   rating: number | null;
   reason: string | null;
@@ -41,6 +49,7 @@ interface AntiAnchorEntry {
 interface RecentEntry {
   title: string;
   author: string;
+  category: BookCategory | null;
   status: BookStatus;
   rating: number | null;
   one_liner: string | null;
@@ -51,6 +60,7 @@ interface TbrEntry {
   book_id: string;
   title: string;
   author: string;
+  category: BookCategory | null;
   page_count: number | null;
   genres: string[];
   one_liner: string | null;
@@ -59,6 +69,7 @@ interface TbrEntry {
 export interface TasteDossier {
   cold_start: boolean;
   requested_filters: {
+    category: BookCategory | null;
     mood: string | null;
     genre: string | null;
     max_pages: number | null;
@@ -68,6 +79,7 @@ export interface TasteDossier {
   };
   library_stats: {
     counts_by_status: Record<BookStatus, number>;
+    counts_by_category: { fiction: number; nonfiction: number; uncategorized: number };
     top_genres: Array<{ tag: string; count: number }>;
     top_liked: Array<{ tag: string; count: number }>;
     top_disliked: Array<{ tag: string; count: number }>;
@@ -77,6 +89,7 @@ export interface TasteDossier {
   seed_book_focus: {
     title: string;
     author: string;
+    category: BookCategory | null;
     status: BookStatus;
     rating: number | null;
     one_liner: string | null;
@@ -86,6 +99,10 @@ export interface TasteDossier {
     note_snippet: string | null;
   } | null;
   anchor_favorites: AnchorEntry[];
+  anchor_favorites_by_category: {
+    fiction: AnchorEntry[];
+    nonfiction: AnchorEntry[];
+  };
   anti_anchors: AntiAnchorEntry[];
   recent_trajectory: RecentEntry[];
   tbr_candidates: TbrEntry[];
@@ -95,6 +112,7 @@ export interface TasteDossier {
 }
 
 const MAX_ANCHORS = 10;
+const MAX_ANCHORS_PER_CATEGORY = 6;
 const MAX_ANTI_ANCHORS = 8;
 const MAX_RECENT = 6;
 const MAX_TBR = 12;
@@ -104,7 +122,7 @@ export function buildRecommendationContext(
   db: Db,
   input: RecommendationContextInput = {}
 ): TasteDossier {
-  const books = db.prepare("SELECT * FROM books").all() as unknown as BookRow[];
+  const allBooks = db.prepare("SELECT * FROM books").all() as unknown as BookRow[];
   const thoughts = db
     .prepare("SELECT * FROM thoughts ORDER BY created_at DESC, id DESC")
     .all() as unknown as ThoughtRow[];
@@ -128,7 +146,19 @@ export function buildRecommendationContext(
     }
   }
 
-  // Stats & tag frequencies
+  const categoryFilter = input.category ?? null;
+  const scopedBooks = categoryFilter
+    ? allBooks.filter((b) => b.category === categoryFilter)
+    : allBooks;
+
+  // Global category counts + scoped status & tag frequencies
+  const countsByCategory = { fiction: 0, nonfiction: 0, uncategorized: 0 };
+  for (const b of allBooks) {
+    if (b.category === "fiction") countsByCategory.fiction++;
+    else if (b.category === "nonfiction") countsByCategory.nonfiction++;
+    else countsByCategory.uncategorized++;
+  }
+
   const countsByStatus: Record<BookStatus, number> = {
     want_to_read: 0,
     reading: 0,
@@ -143,7 +173,7 @@ export function buildRecommendationContext(
 
   let ratedFinishedCount = 0;
 
-  for (const book of books) {
+  for (const book of scopedBooks) {
     countsByStatus[book.status]++;
     const bookThoughts = thoughtsByBook.get(book.id) ?? [];
     const rating = bookThoughts.find((t) => t.rating !== null)?.rating ?? null;
@@ -199,6 +229,7 @@ export function buildRecommendationContext(
       seedBookFocus = {
         title: b.title,
         author: b.author,
+        category: b.category ?? null,
         status: b.status,
         rating: bt.find((t) => t.rating !== null)?.rating ?? null,
         one_liner: bt.find((t) => Boolean(t.one_liner))?.one_liner ?? null,
@@ -212,7 +243,7 @@ export function buildRecommendationContext(
 
   // Anchor favorites: finished with rating >= 4.0 (or unrated with liked tags/one_liner)
   const anchorCandidates: Array<{ score: number; entry: AnchorEntry }> = [];
-  for (const b of books) {
+  for (const b of scopedBooks) {
     if (b.status !== "finished") continue;
     const bt = thoughtsByBook.get(b.id) ?? [];
     const rating = bt.find((t) => t.rating !== null)?.rating ?? null;
@@ -236,6 +267,7 @@ export function buildRecommendationContext(
       entry: {
         title: b.title,
         author: b.author,
+        category: b.category ?? null,
         rating,
         page_count: b.page_count,
         genres: genres.slice(0, 4),
@@ -247,10 +279,20 @@ export function buildRecommendationContext(
   }
   anchorCandidates.sort((a, b) => b.score - a.score || (b.entry.rating ?? 0) - (a.entry.rating ?? 0));
   const anchorFavorites = anchorCandidates.slice(0, MAX_ANCHORS).map((c) => c.entry);
+  const anchorFavoritesByCategory = {
+    fiction: anchorCandidates
+      .filter((c) => c.entry.category === "fiction")
+      .slice(0, MAX_ANCHORS_PER_CATEGORY)
+      .map((c) => c.entry),
+    nonfiction: anchorCandidates
+      .filter((c) => c.entry.category === "nonfiction")
+      .slice(0, MAX_ANCHORS_PER_CATEGORY)
+      .map((c) => c.entry),
+  };
 
-  // Anti-anchors: dnf + low-rated finished + passed
+  // Anti-anchors: dnf + low-rated finished + passed (within category scope if filtered)
   const antiCandidates: Array<{ priority: number; updated: string; entry: AntiAnchorEntry }> = [];
-  for (const b of books) {
+  for (const b of scopedBooks) {
     const bt = thoughtsByBook.get(b.id) ?? [];
     const rating = bt.find((t) => t.rating !== null)?.rating ?? null;
     const disliked = normalizeStringList(bt.flatMap((t) => parseJsonStringArray(t.disliked)));
@@ -264,6 +306,7 @@ export function buildRecommendationContext(
         entry: {
           title: b.title,
           author: b.author,
+          category: b.category ?? null,
           status: b.status,
           rating,
           reason: latestSession?.dnf_reason ?? oneLiner,
@@ -277,6 +320,7 @@ export function buildRecommendationContext(
         entry: {
           title: b.title,
           author: b.author,
+          category: b.category ?? null,
           status: b.status,
           rating,
           reason: oneLiner,
@@ -290,6 +334,7 @@ export function buildRecommendationContext(
         entry: {
           title: b.title,
           author: b.author,
+          category: b.category ?? null,
           status: b.status,
           rating: null,
           reason: b.pass_reason ?? oneLiner,
@@ -303,7 +348,7 @@ export function buildRecommendationContext(
 
   // Recent trajectory: reading + finished ordered by most recent session or updated_at
   const recentCandidates: RecentEntry[] = [];
-  for (const b of books) {
+  for (const b of scopedBooks) {
     if (b.status !== "finished" && b.status !== "reading") continue;
     const bt = thoughtsByBook.get(b.id) ?? [];
     const latestSession = latestSessionByBook.get(b.id);
@@ -314,6 +359,7 @@ export function buildRecommendationContext(
     recentCandidates.push({
       title: b.title,
       author: b.author,
+      category: b.category ?? null,
       status: b.status,
       rating: bt.find((t) => t.rating !== null)?.rating ?? null,
       one_liner: bt.find((t) => Boolean(t.one_liner))?.one_liner ?? null,
@@ -325,7 +371,7 @@ export function buildRecommendationContext(
 
   // TBR candidates
   const tbrCandidates: TbrEntry[] = [];
-  for (const b of books) {
+  for (const b of scopedBooks) {
     if (b.status !== "want_to_read") continue;
     if (input.max_pages !== undefined && b.page_count !== null && b.page_count > input.max_pages) {
       continue;
@@ -342,18 +388,29 @@ export function buildRecommendationContext(
       book_id: b.id,
       title: b.title,
       author: b.author,
+      category: b.category ?? null,
       page_count: b.page_count,
       genres: genres.slice(0, 4),
       one_liner: bt.find((t) => Boolean(t.one_liner))?.one_liner ?? null,
     });
   }
 
-  // Exclusion list (finished, reading, dnf, passed)
-  const trackedBooks = books
+  // Exclusion list always covers ALL tracked books across categories (prioritizing requested category if truncated)
+  const trackedBooks = allBooks
     .filter((b) => b.status !== "want_to_read")
     .sort((a, b) => {
-      const aMatch = (genreTerm && parseJsonStringArray(a.genres).some((g) => g.includes(genreTerm))) || ftsBoostIds.has(a.id) ? 1 : 0;
-      const bMatch = (genreTerm && parseJsonStringArray(b.genres).some((g) => g.includes(genreTerm))) || ftsBoostIds.has(b.id) ? 1 : 0;
+      const aCat = categoryFilter && a.category === categoryFilter ? 2 : 0;
+      const bCat = categoryFilter && b.category === categoryFilter ? 2 : 0;
+      const aMatch =
+        aCat +
+        ((genreTerm && parseJsonStringArray(a.genres).some((g) => g.includes(genreTerm))) || ftsBoostIds.has(a.id)
+          ? 1
+          : 0);
+      const bMatch =
+        bCat +
+        ((genreTerm && parseJsonStringArray(b.genres).some((g) => g.includes(genreTerm))) || ftsBoostIds.has(b.id)
+          ? 1
+          : 0);
       if (bMatch !== aMatch) return bMatch - aMatch;
       return b.updated_at.localeCompare(a.updated_at);
     });
@@ -363,13 +420,20 @@ export function buildRecommendationContext(
     .slice(0, MAX_EXCLUSIONS)
     .map((b) => (b.author ? `${b.title} - ${b.author}` : b.title));
 
-  const tasteRules = listActiveTasteRules(db);
+  // Scope taste rules: include 'all' + requested category (or all rules when unfiltered)
+  const tasteRules = listActiveTasteRules(db, categoryFilter ?? undefined);
   const coldStart = ratedFinishedCount < 3;
 
   const guidance: string[] = [];
   if (coldStart) {
+    const scopeLabel = categoryFilter ? `${categoryFilter} ` : "";
     guidance.push(
-      "Library has fewer than 3 rated finished books (cold start): ask 2-3 quick calibration questions (all-time favorites, current mood, dealbreakers) and save stated preferences with manage_taste_rules or log_book."
+      `Library has fewer than 3 rated finished ${scopeLabel}books (cold start): ask 2-3 quick calibration questions and save stated preferences with manage_taste_rules (using scope="${categoryFilter ?? "all"}") or log_book.`
+    );
+  }
+  if (!categoryFilter) {
+    guidance.push(
+      "Keep fiction and non-fiction taste signals separate: use anchor_favorites_by_category and each taste_rule's scope, or re-call get_recommendation_context with category='fiction' or 'nonfiction' once the user's preference is clear."
     );
   }
   guidance.push(
@@ -385,12 +449,13 @@ export function buildRecommendationContext(
     );
   }
   guidance.push(
-    "When uncertain about page counts or publication details, verify via lookup_book_metadata. If the user reacts to a pick, offer to save it with log_book (want_to_read or passed with pass_reason)."
+    "When uncertain about page counts or publication details, verify via lookup_book_metadata. If the user reacts to a pick, offer to save it with log_book (including category: 'fiction' or 'nonfiction')."
   );
 
   return {
     cold_start: coldStart,
     requested_filters: {
+      category: categoryFilter,
       mood: moodTerm,
       genre: genreTerm,
       max_pages: input.max_pages ?? null,
@@ -400,6 +465,7 @@ export function buildRecommendationContext(
     },
     library_stats: {
       counts_by_status: countsByStatus,
+      counts_by_category: countsByCategory,
       top_genres: topFreq(genreFreq, 8),
       top_liked: topFreq(likedFreq, 8),
       top_disliked: topFreq(dislikedFreq, 8),
@@ -408,6 +474,7 @@ export function buildRecommendationContext(
     taste_rules: tasteRules,
     seed_book_focus: seedBookFocus,
     anchor_favorites: anchorFavorites,
+    anchor_favorites_by_category: anchorFavoritesByCategory,
     anti_anchors: antiAnchors,
     recent_trajectory: recentTrajectory,
     tbr_candidates: tbrCandidates.slice(0, MAX_TBR),

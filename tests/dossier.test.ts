@@ -169,4 +169,96 @@ describe("Taste Dossier builder", () => {
       db.close();
     }
   });
+
+  it("separates fiction and non-fiction anchors, taste rules, TBR, and cold-start checks", async () => {
+    const db = openDatabase(":memory:");
+    try {
+      manageTasteRules(db, {
+        action: "add",
+        category: "like",
+        scope: "fiction",
+        rule: "Love dreamy literary prose",
+      });
+      manageTasteRules(db, {
+        action: "add",
+        category: "dislike",
+        scope: "nonfiction",
+        rule: "No airport business fluff",
+      });
+      manageTasteRules(db, {
+        action: "add",
+        category: "constraint",
+        scope: "all",
+        rule: "Under 400 pages preferred",
+      });
+
+      // 3 fiction finished books (auto-inferred from genres)
+      for (const title of ["Piranesi", "Solaris", "Neuromancer"]) {
+        const res = await logBook(db, noopMetadata, {
+          title,
+          author: "Fiction Author",
+          genres: ["science fiction"],
+          status: "finished",
+          rating: 5,
+          one_liner: "Great novel",
+          skip_metadata_lookup: true,
+        });
+        expect(res.status).toBe("ok");
+        if (res.status === "ok") {
+          expect(res.book.category).toBe("fiction");
+        }
+      }
+
+      // 1 non-fiction finished book + 1 non-fiction TBR
+      const nf = await logBook(db, noopMetadata, {
+        title: "The Power Broker",
+        author: "Robert Caro",
+        genres: ["history", "biography"],
+        status: "finished",
+        rating: 5,
+        one_liner: "Masterwork of investigative biography",
+        skip_metadata_lookup: true,
+      });
+      expect(nf.status).toBe("ok");
+      if (nf.status === "ok") {
+        expect(nf.book.category).toBe("nonfiction");
+      }
+
+      await logBook(db, noopMetadata, {
+        title: "Thinking in Systems",
+        author: "Donella Meadows",
+        category: "nonfiction",
+        genres: ["systems", "non-fiction"],
+        status: "want_to_read",
+        skip_metadata_lookup: true,
+      });
+
+      // Unfiltered dossier splits anchors by category cleanly
+      const allDossier = buildRecommendationContext(db, {});
+      expect(allDossier.library_stats.counts_by_category).toEqual({
+        fiction: 3,
+        nonfiction: 2,
+        uncategorized: 0,
+      });
+      expect(allDossier.anchor_favorites_by_category.fiction).toHaveLength(3);
+      expect(allDossier.anchor_favorites_by_category.nonfiction).toHaveLength(1);
+
+      // Non-fiction scoped dossier excludes fiction anchors & fiction-only rules, triggers cold_start (<3 NF reads)
+      const nfDossier = buildRecommendationContext(db, { category: "nonfiction" });
+      expect(nfDossier.cold_start).toBe(true);
+      expect(nfDossier.anchor_favorites.map((b) => b.title)).toEqual(["The Power Broker"]);
+      expect(nfDossier.tbr_candidates.map((b) => b.title)).toEqual(["Thinking in Systems"]);
+      expect(nfDossier.taste_rules.map((r) => r.scope).sort()).toEqual(["all", "nonfiction"]);
+      expect(nfDossier.taste_rules.some((r) => r.rule.includes("dreamy"))).toBe(false);
+
+      // Fiction scoped dossier is NOT cold_start (3 rated fiction books) and excludes nonfiction-only rules
+      const ficDossier = buildRecommendationContext(db, { category: "fiction" });
+      expect(ficDossier.cold_start).toBe(false);
+      expect(ficDossier.anchor_favorites).toHaveLength(3);
+      expect(ficDossier.tbr_candidates).toHaveLength(0);
+      expect(ficDossier.taste_rules.map((r) => r.scope).sort()).toEqual(["all", "fiction"]);
+    } finally {
+      db.close();
+    }
+  });
 });

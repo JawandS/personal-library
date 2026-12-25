@@ -101,3 +101,115 @@ export function stringSimilarity(a: string, b: string): number {
 export function mergeUnique(existing: string[], incoming: string[]): string[] {
   return normalizeStringList([...existing, ...incoming]);
 }
+
+const NONFICTION_HINTS = [
+  "non-fiction",
+  "nonfiction",
+  "non fiction",
+  "biography",
+  "autobiography",
+  "memoir",
+  "history",
+  "economics",
+  "business",
+  "finance",
+  "investing",
+  "psychology",
+  "philosophy",
+  "politics",
+  "sociology",
+  "anthropology",
+  "self-help",
+  "self help",
+  "true crime",
+  "journalism",
+  "essay",
+  "essays",
+  "technology",
+  "programming",
+  "computer science",
+  "mathematics",
+  "physics",
+  "biology",
+  "neuroscience",
+  "medicine",
+  "health",
+  "cooking",
+  "cookbook",
+  "travelogue",
+  "architecture",
+  "design",
+  "management",
+  "leadership",
+  "startup",
+  "religion",
+  "theology",
+  "reference",
+  "science",
+];
+
+const FICTION_HINTS = [
+  "fiction",
+  "novel",
+  "novella",
+  "sci-fi",
+  "scifi",
+  "science fiction",
+  "fantasy",
+  "mystery",
+  "thriller",
+  "horror",
+  "romance",
+  "literary",
+  "dystopia",
+  "dystopian",
+  "cyberpunk",
+  "speculative",
+  "magical realism",
+  "short stories",
+  "detective",
+  "crime",
+  "suspense",
+  "adventure",
+  "western",
+  "satire",
+  "poetry",
+  "drama",
+  "manga",
+  "graphic novel",
+];
+
+export function inferBookCategory(
+  genres: string[] | undefined | null
+): "fiction" | "nonfiction" | null {
+  if (!genres || genres.length === 0) return null;
+  let fictionScore = 0;
+  let nonfictionScore = 0;
+
+  for (const raw of genres) {
+    const g = raw.toLowerCase().trim();
+    if (!g) continue;
+
+    // Explicit non-fiction check first so "non-fiction" never scores as "fiction"
+    if (g.includes("non-fiction") || g.includes("nonfiction") || g.includes("non fiction")) {
+      nonfictionScore += 3;
+      continue;
+    }
+    if (g.includes("science fiction") || g.includes("historical fiction")) {
+      fictionScore += 3;
+      continue;
+    }
+
+    if (FICTION_HINTS.some((h) => g.includes(h))) {
+      fictionScore += 1;
+    }
+    if (NONFICTION_HINTS.some((h) => g.includes(h))) {
+      nonfictionScore += 1;
+    }
+  }
+
+  if (fictionScore === 0 && nonfictionScore === 0) return null;
+  if (fictionScore > nonfictionScore) return "fiction";
+  if (nonfictionScore > fictionScore) return "nonfiction";
+  return null;
+}

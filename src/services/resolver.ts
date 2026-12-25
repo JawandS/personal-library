@@ -7,6 +7,7 @@ import {
 } from "../utils/text.js";
 
 export type BookStatus = "want_to_read" | "reading" | "finished" | "dnf" | "passed";
+export type BookCategory = "fiction" | "nonfiction";
 
 export interface BookRow {
   id: string;
@@ -17,6 +18,7 @@ export interface BookRow {
   isbn: string | null;
   published_year: number | null;
   page_count: number | null;
+  category: BookCategory | null;
   genres: string;
   status: BookStatus;
   pass_reason: string | null;

@@ -199,15 +199,20 @@ export function createMcpServer(deps: CreateMcpServerDeps): McpServer {
       title: "Recommend Books",
       description: "Generate grounded book recommendations based on your personal library and taste profile.",
       argsSchema: {
+        category: z.enum(["fiction", "nonfiction"]).optional().describe("Optional category: 'fiction' or 'nonfiction'."),
         mood: z.string().optional().describe("Optional mood or vibe you want right now."),
         constraints: z.string().optional().describe("Optional constraints (genre, length, pacing, etc.)."),
       },
     },
-    async ({ mood, constraints }) => {
+    async ({ category, mood, constraints }) => {
+      const filters = [
+        category ? `category="${category}"` : null,
+        mood ? `mood="${mood}"` : null,
+      ].filter(Boolean);
       const parts = [
-        "Recommend 3-5 books tailored specifically to my reading taste.",
+        `Recommend 3-5 ${category ?? ""} books tailored specifically to my reading taste.`.replace(/\s+/g, " "),
         "First call `get_recommendation_context`" +
-          (mood ? ` with mood="${mood}"` : "") +
+          (filters.length ? ` with ${filters.join(", ")}` : "") +
           " to inspect my Taste Dossier.",
         constraints ? `Additional constraints: ${constraints}` : null,
         "Cross-check every candidate against `already_tracked`, tie each pick to specific favorites/DNFs/taste_rules, verify uncertain page counts or authors with `lookup_book_metadata`, and offer to save my reactions via `log_book`.",

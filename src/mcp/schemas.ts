@@ -8,6 +8,9 @@ export const BookStatusSchema = z.enum([
   "passed",
 ]);
 
+export const BookCategorySchema = z.enum(["fiction", "nonfiction"]);
+export const TasteRuleScopeSchema = z.enum(["all", "fiction", "nonfiction"]);
+
 export const LogBookInputSchema = {
   book_id: z
     .string()
@@ -22,7 +25,10 @@ export const LogBookInputSchema = {
   isbn: z.string().optional().describe("ISBN-10 or ISBN-13."),
   published_year: z.number().int().min(1000).max(2100).optional().describe("First publication year."),
   page_count: z.number().int().positive().max(10000).optional().describe("Page count."),
-  genres: z.array(z.string()).optional().describe("Genre tags (e.g., ['sci-fi', 'literary'])."),
+  category: BookCategorySchema.optional().describe(
+    "Top-level category: 'fiction' or 'nonfiction' (auto-inferred from genres if omitted)."
+  ),
+  genres: z.array(z.string()).optional().describe("Genre tags (e.g., ['sci-fi', 'literary'] or ['history', 'economics'])."),
   status: BookStatusSchema.optional().describe(
     "Reading status: want_to_read, reading, finished, dnf (did not finish), or passed (declined recommendation)."
   ),
@@ -70,6 +76,9 @@ export const AddThoughtInputSchema = {
 };
 
 export const GetRecommendationContextInputSchema = {
+  category: BookCategorySchema.optional().describe(
+    "Filter the Taste Dossier strictly to 'fiction' or 'nonfiction' so taste signals don't mix across categories."
+  ),
   mood: z.string().optional().describe("Desired mood or vibe (e.g., 'cozy', 'bleak', 'fast-paced')."),
   genre: z.string().optional().describe("Desired genre or topic (e.g., 'sci-fi', 'history')."),
   max_pages: z.number().int().positive().optional().describe("Optional maximum page count constraint."),
@@ -89,6 +98,7 @@ export const GetRecommendationContextInputSchema = {
 
 export const SearchLibraryInputSchema = {
   query: z.string().optional().describe("Full-text search query across titles, authors, tags, and notes."),
+  category: BookCategorySchema.optional().describe("Filter by top-level category ('fiction' or 'nonfiction')."),
   status: BookStatusSchema.optional().describe("Filter by reading status."),
   min_rating: z.number().min(0.5).max(5.0).optional().describe("Minimum rating filter."),
   max_rating: z.number().min(0.5).max(5.0).optional().describe("Maximum rating filter."),
@@ -112,6 +122,9 @@ export const ManageTasteRulesInputSchema = {
     .enum(["like", "dislike", "constraint"])
     .optional()
     .describe("Rule category when adding: like, dislike, or constraint (default: constraint)."),
+  scope: TasteRuleScopeSchema.optional().describe(
+    "Which books this rule applies to: 'all' (default), 'fiction', or 'nonfiction'."
+  ),
   rule: z.string().optional().describe("Rule statement when adding or removing by exact text."),
   rule_id: z.string().optional().describe("Rule ID when removing."),
 };

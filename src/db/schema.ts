@@ -129,4 +129,13 @@ export const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    version: 3,
+    name: "003_book_category",
+    sql: `
+      ALTER TABLE books ADD COLUMN category TEXT CHECK (category IN ('fiction', 'nonfiction'));
+      CREATE INDEX IF NOT EXISTS idx_books_category ON books(category);
+      ALTER TABLE taste_rules ADD COLUMN scope TEXT NOT NULL DEFAULT 'all' CHECK (scope IN ('all', 'fiction', 'nonfiction'));
+    `,
+  },
 ];
