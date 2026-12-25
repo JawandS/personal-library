@@ -1,6 +1,6 @@
 {
   "name": "personal-library-mcp",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Model-agnostic MCP server for tracking your personal library and generating grounded book recommendations",
   "type": "module",
   "main": "dist/index.js",

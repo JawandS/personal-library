@@ -10,6 +10,7 @@ import { getHealthSnapshot, type Db } from "./db/client.js";
 import { SqliteOAuthProvider } from "./auth/provider.js";
 import { createMcpServer } from "./mcp/server.js";
 import { createMetadataClient, type MetadataLookupClient } from "./services/metadata.js";
+import { APP_VERSION } from "./version.js";
 
 export interface CreateAppOptions {
   config: AppConfig;
@@ -78,7 +79,7 @@ export function createApp(options: CreateAppOptions): Express {
   app.get("/", (_req, res) => {
     res.json({
       name: "personal-library-mcp",
-      version: "1.0.0",
+      version: APP_VERSION,
       status: "ok",
       mcp_endpoint: "/mcp",
       health_endpoint: "/health",
@@ -94,7 +95,7 @@ export function createApp(options: CreateAppOptions): Express {
       const health = getHealthSnapshot(db);
       res.json({
         ...health,
-        version: "1.0.0",
+        version: APP_VERSION,
         oauth2_enabled: oauthEnabled,
       });
     } catch (err) {

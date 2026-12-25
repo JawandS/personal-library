@@ -10,6 +10,7 @@ import {
   searchLibrary,
 } from "../services/library.js";
 import { createMetadataClient, type MetadataLookupClient } from "../services/metadata.js";
+import { APP_VERSION } from "../version.js";
 import {
   AddThoughtInputSchema,
   GetBookInputSchema,
@@ -42,7 +43,7 @@ export function createMcpServer(deps: CreateMcpServerDeps): McpServer {
 
   const server = new McpServer({
     name: "personal-library-mcp",
-    version: "1.0.0",
+    version: APP_VERSION,
   });
 
   // 1. log_book
