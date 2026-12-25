@@ -138,6 +138,7 @@ describe("OAuth 2.1 + Bearer auth and restart persistence", () => {
 
       const consentPageRes = await fetch(authUrl);
       expect(consentPageRes.status).toBe(200);
+      expect(consentPageRes.headers.get("content-security-policy")).not.toContain("form-action");
       const html = await consentPageRes.text();
       const txId = extractHiddenInput(html, "tx_id");
       const csrfToken = extractHiddenInput(html, "csrf_token");

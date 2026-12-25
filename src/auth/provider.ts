@@ -170,7 +170,7 @@ export class SqliteOAuthProvider implements OAuthServerProvider {
       .type("html")
       .set("Cache-Control", "no-store")
       .set("X-Frame-Options", "DENY")
-      .set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'")
+      .set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
       .send(
         renderConsentPage({
           txId,
@@ -184,7 +184,7 @@ export class SqliteOAuthProvider implements OAuthServerProvider {
   handleConsentPost = (req: Request, res: Response): void => {
     res.set("Cache-Control", "no-store");
     res.set("X-Frame-Options", "DENY");
-    res.set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'");
+    res.set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'");
 
     const body = (req.body ?? {}) as Record<string, unknown>;
     const txId = typeof body.tx_id === "string" ? body.tx_id : "";
