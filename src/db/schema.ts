@@ -109,4 +109,24 @@ export const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    version: 2,
+    name: "002_oauth_extensions",
+    sql: `
+      ALTER TABLE oauth_auth_codes ADD COLUMN resource TEXT;
+      ALTER TABLE oauth_tokens ADD COLUMN resource TEXT;
+
+      CREATE TABLE IF NOT EXISTS oauth_pending_auth (
+        tx_id           TEXT PRIMARY KEY,
+        csrf_token      TEXT NOT NULL,
+        client_id       TEXT NOT NULL REFERENCES oauth_clients(client_id) ON DELETE CASCADE,
+        redirect_uri    TEXT NOT NULL,
+        code_challenge  TEXT NOT NULL,
+        scope           TEXT NOT NULL DEFAULT 'library',
+        state           TEXT,
+        resource        TEXT,
+        expires_at      INTEGER NOT NULL
+      );
+    `,
+  },
 ];
